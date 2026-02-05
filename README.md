@@ -64,6 +64,41 @@ uvx ruff check . --fix
 uv run pytest
 ```
 
+## ⚡ Quick Setup (Automatic Onboarding)
+
+The easiest way to add compliance checks to your repository is to run our setup command. 
+
+From the root of **your** project, run:
+
+```bash
+uv run --with-editable [https://github.com/your-org/compliance-toolkit](https://github.com/your-org/compliance-toolkit) compliance_tool.py . --setup
+```
+
+This will automatically create .github/workflows/compliance.yml in your repo, configured to use our organization's latest standards.
+
+### 💬 Automatic PR Feedback
+
+Once installed, every Pull Request will trigger a scan. The results appear in the Actions tab.
+
+If you want the tool to automatically generate a LICENSE file for you, simply run the workflow manually from the "Actions" tab in GitHub and set the apply_fix input to true.
+
+### 1. How it looks for the User
+
+When a user runs the `--setup` command:
+
+1. **`uv`** pulls your script from the central toolkit repo.
+2. The script **detects** their project structure.
+3. It **writes** the `.github/workflows/compliance.yml` file.
+4. The user simply runs `git add . && git commit -m "add compliance check"`.
+
+---
+
+### 2. Why this is the "Gold Standard" implementation
+
+* **Zero Manual Copy-Paste:** Users hate copying YAML files. This eliminates errors.
+* **Version Control:** By pointing to `@main` in the generated YAML, you can update the logic in your toolkit, and every project in the org gets the update automatically without changing their own code.
+* **Visibility:** It makes the "Compliance Check" a standard part of the repo's health, just like unit tests or linting.
+
 ## ⚖️ License Logic
 
 The tool evaluates your project's "Inbound" dependencies (what you use) to determine the safest "Outbound" license (what you release under).
