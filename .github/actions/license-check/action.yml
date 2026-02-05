@@ -1,19 +1,24 @@
-name: 'Org License Recommender'
+name: 'Org Compliance UV'
+inputs:
+  apply_fix:
+    description: 'If true, generates the LICENSE file'
+    default: 'false'
 runs:
   using: "composite"
   steps:
     - name: Install uv
       uses: astral-sh/setup-uv@v5
-      with:
-        enable-cache: true  # Speeds up subsequent runs significantly
 
-    - name: Run Scan and Recommend
+    - name: Run Compliance Tool
       shell: bash
       run: |
-        # 'uvx' runs the tool without needing a manual 'pip install' step
-        uvx scancode-toolkit -l --json-pp results.json .
-        
-        # Run your recommender script using uv's managed python
-        uv run ${{ github.action_path }}/../../../recommender.py > recommendation.md
-        
-        cat recommendation.md >> $GITHUB_STEP_SUMMARY
+        FLAGS=""
+        if [ "${{ inputs.apply_fix }}" == "true" ]; then FLAGS="--apply"; fi
+        uv run ${{ github.action_path }}/../../../compliance_tool.py . $FLAGS
+
+    - name: Commit License if Generated
+      if: inputs.apply_fix == 'true'
+      uses: stefanzweifel/git-auto-commit-action@v5
+      with:
+        commit_message: "docs: add recommended LICENSE file"
+        file_pattern: 'LICENSE'
