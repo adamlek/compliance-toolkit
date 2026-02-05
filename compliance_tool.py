@@ -61,36 +61,36 @@ def apply_license(spdx_id, org_name):
         f.write(final_text)
     print(f"💾 Created LICENSE file using {spdx_id} template.")
 
-def setup_github_action(target_path, org_repo_path):
-    """
-    Automatically creates the .github/workflows/compliance.yml file
-    in the target repository.
-    """
-    workflow_dir = Path(target_path) / ".github" / "workflows"
-    workflow_dir.mkdir(parents=True, exist_ok=True)
+def setup_onboarding(target_path):
+    """Creates the necessary GitHub Action files in the target repo."""
+    # Define paths
+    workflow_path = Path(target_path) / ".github" / "workflows" / "compliance.yml"
     
-    workflow_content = f"""name: Open Source Readiness
+    # Create directories if they don't exist
+    workflow_path.parent.mkdir(parents=True, exist_ok=True)
+    
+    # The YAML content that points back to YOUR toolkit repo
+    # Replace 'your-org/compliance-toolkit' with your actual path
+    yaml_content = """name: License Compliance
 on: [pull_request, workflow_dispatch]
 
 jobs:
-  compliance-check:
+  license-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Run Org Compliance Tool
-        uses: {org_repo_path}/.github/actions/license-check@main
-        with:
-          apply_fix: 'false'
+      - name: Run Org Compliance Check
+        uses: your-org/compliance-toolkit/.github/actions/license-check@main
 """
     
-    workflow_file = workflow_dir / "compliance.yml"
-    with open(workflow_file, "w") as f:
-        f.write(workflow_content)
+    with open(workflow_path, "w") as f:
+        f.write(yaml_content)
     
-    print(f"✨ Successfully installed compliance workflow to {workflow_file}")
-    print("🚀 Next step: Commit and push this file to activate automatic checks.")
+    print(f"✅ Created: {workflow_path}")
+    print("🚀 Onboarding complete! Commit this file to enable automatic license checks.")
 
 # 3. MAIN SCRIPT LOGIC
+
 def main():
     target = sys.argv[1] if len(sys.argv) > 1 else "."
     apply_fix = "--apply" in sys.argv
@@ -110,10 +110,9 @@ def main():
         print(f"Hinderers: {', '.join(blockers)}")
 
     if "--setup" in sys.argv:
-        # Change 'your-org/compliance-toolkit' to your actual repo name
-        setup_github_action(target, "your-org/compliance-toolkit")
+        setup_onboarding(target)
         sys.exit(0)
-
+        
     if apply_fix:
         apply_license(rec, org_name)
 
