@@ -16,9 +16,10 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
-      - name: Lint with Ruff
-        run: uvx ruff check .
-
-      - name: Run Unit Tests
-        run: uv run pytest
+      - name: Lint and Test
+        run: |
+          uvx ruff check .
+          uv run pytest
+  
