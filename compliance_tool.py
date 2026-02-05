@@ -2,6 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #     "scancode-toolkit",
+#     "requests",
 # ]
 # ///
 
@@ -9,6 +10,19 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+
+import requests
+
+def fetch_license_template(spdx_id):
+    """Downloads the official license text from the SPDX API."""
+    url = f"https://spdx.org/licenses/{spdx_id}.json"
+    response = requests.get(url)
+    if response.status_code == 200:
+        # returns the full 'licenseText' field from the SPDX JSON
+        return response.json().get("licenseText")
+    else:
+        print(f"⚠️ Could not fetch template for {spdx_id}")
+        return None
 
 def evaluate_compliance(detected_licenses):
     """
