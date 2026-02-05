@@ -1,0 +1,16 @@
+name: Toolkit Quality Check
+on: [push, pull_request]
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Lint with Ruff
+        run: uvx ruff check .
+
+      - name: Run Unit Tests
+        # ..-tell uv to run pytest, which will automatically find our tests
+        run: uv run pytest tests/
