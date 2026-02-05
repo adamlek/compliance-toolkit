@@ -65,6 +65,7 @@ uv run pytest
 ```
 
 ## ⚖️ License Logic
+
 The tool evaluates your project's "Inbound" dependencies (what you use) to determine the safest "Outbound" license (what you release under).
 
 | Dependency License | Recommended Release | Commercial Allowed? | Rationale |
