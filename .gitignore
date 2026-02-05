@@ -9,7 +9,6 @@ __pycache__/
 # Project Specific
 results.json
 recommendation.md
-LICENSE
 #uv.lock
 legacy/
 
