@@ -11,6 +11,7 @@ results.json
 recommendation.md
 LICENSE
 uv.lock
+legacy/
 
 # OS
 .DS_Store
