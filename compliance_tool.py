@@ -1,87 +1,87 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = [
-#     "scancode-toolkit",
-#     "requests",
-# ]
+# dependencies = ["scancode-toolkit", "requests"]
 # ///
 
 import json
 import subprocess
 import sys
-from pathlib import Path
-
 import requests
+from datetime import datetime
 
-def fetch_license_template(spdx_id):
-    """Downloads the official license text from the SPDX API."""
-    url = f"https://spdx.org/licenses/{spdx_id}.json"
-    response = requests.get(url)
-    if response.status_code == 200:
-        # returns the full 'licenseText' field from the SPDX JSON
-        return response.json().get("licenseText")
-    else:
-        print(f"⚠️ Could not fetch template for {spdx_id}")
-        return None
+# 1. CORE LOGIC (Testable)
 
 def evaluate_compliance(detected_licenses):
-    """
-    Pure logic: Takes a list of licenses and returns (recommendation, commercial_allowed, blockers).
-    """
+    """Determines recommendation and commercial viability."""
     recommendation = "Apache-2.0"
     commercial_allowed = True
     blockers = []
 
-    # Normalize to lowercase for easier matching
-    normalized = [l.lower() for l in detected_licenses]
-
-    # Check for Viral/Strong Copyleft (AGPL/GPL)
-    if any("agpl" in l for l in normalized):
-        recommendation = "AGPL-3.0"
+    # Use 'lic' instead of 'l'
+    normalized = [lic.lower() for lic in detected_licenses]
+    
+    if any("agpl" in lic for lic in normalized):
+        recommendation = "AGPL-3.0-only"
         commercial_allowed = False
-    elif any("gpl" in l for l in normalized):
-        recommendation = "GPL-3.0"
+    elif any("gpl" in lic for lic in normalized):
+        recommendation = "GPL-3.0-only"
         commercial_allowed = False
         
-    # Collect blockers for commercial release
     if not commercial_allowed:
-        blockers = [l for l in detected_licenses if any(v in l.lower() for v in ["gpl", "agpl"])]
-
+        # Use 'lic' here too
+        blockers = [lic for lic in detected_licenses if any(v in lic.lower() for v in ["gpl", "agpl"])]
+        
     return recommendation, commercial_allowed, blockers
 
-def run_scancode(target_path):
-    """Runs the actual shell command to scan the project."""
-    output_file = "results.json"
-    subprocess.run(
-        ["scancode", "-l", "--json-pp", output_file, target_path],
-        check=True, capture_output=True
-    )
-    return output_file
+# 2. EXTERNAL ACTIONS...
 
+def fetch_license_text(spdx_id):
+    """Downloads official text from SPDX."""
+    print(f"🌐 Fetching {spdx_id} text from SPDX...")
+    url = f"https://spdx.org/licenses/{spdx_id}.json"
+    try:
+        response = requests.get(url, timeout=10)
+        return response.json().get("licenseText")
+    except Exception as e:
+        print(f"❌ Error fetching license: {e}")
+        return None
+
+def apply_license(spdx_id, org_name):
+    """The 'Easiest Way': Fetches, formats, and writes the file."""
+    raw_text = fetch_license_text(spdx_id)
+    if not raw_text:
+        return
+
+    year = str(datetime.now().year)
+    # Standard SPDX placeholders
+    final_text = raw_text.replace("<year>", year).replace("[year]", year)
+    final_text = final_text.replace("<copyright holders>", org_name).replace("[name of copyright owner]", org_name)
+
+    with open("LICENSE", "w") as f:
+        f.write(final_text)
+    print(f"💾 Created LICENSE file using {spdx_id} template.")
+
+# 3. MAIN SCRIPT LOGIC
 def main():
     target = sys.argv[1] if len(sys.argv) > 1 else "."
     apply_fix = "--apply" in sys.argv
+    org_name = "Your Org Name"
 
-    # 1. Scan
-    results_path = run_scancode(target)
+    # Run ScanCode
+    subprocess.run(["scancode", "-l", "--json-pp", "results.json", target], capture_output=True)
     
-    # 2. Parse
-    with open(results_path) as f:
-        data = json.load(f)
-    
-    detected = set()
-    for file in data.get('files', []):
-        for entry in file.get('license_expressions', []):
-            detected.add(entry)
+    with open("results.json") as f:
+        detected = {e for file in json.load(f).get('files', []) for e in file.get('license_expressions', [])}
 
-    # 3. Evaluate
     rec, comm_ok, blockers = evaluate_compliance(list(detected))
 
-    # 4. Output (simplified for brevity)
-    print(f"Recommended License: {rec}")
-    print(f"Commercial Release Possible: {comm_ok}")
-    if blockers:
-        print(f"Blockers: {', '.join(blockers)}")
+    print(f"\nRecommendation: {rec}")
+    print(f"Commercial Release Possible: {'✅' if comm_ok else '❌'}")
+    if blockers: 
+        print(f"Hinderers: {', '.join(blockers)}")
+
+    if apply_fix:
+        apply_license(rec, org_name)
 
 if __name__ == "__main__":
     main()
