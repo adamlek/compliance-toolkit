@@ -75,7 +75,7 @@ def _scancode_declared_license(metadata_path: Path) -> str | None:
         for package_data in PythonInstalledWheelMetadataFile.parse(str(metadata_path)):
             if package_data.declared_license_expression_spdx:
                 return package_data.declared_license_expression_spdx
-    except Exception:  # ScanCode's parser fails on some metadata layouts.
+    except (AttributeError, TypeError, ValueError):  # ScanCode's parser fails on some metadata layouts.
         return None
     return None
 

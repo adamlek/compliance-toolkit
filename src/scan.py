@@ -41,7 +41,7 @@ def run_scancode(target: Path, results: Path, include_dependencies: bool) -> tup
     results.unlink(missing_ok=True)
     process = subprocess.run(
         ["scancode", "--license", "--license-text", *ignore_args, "--json-pp", str(results), str(target)],
-        capture_output=True, text=True,
+        check=False, capture_output=True, text=True,
     )
     if not results.is_file():
         raise ScanError(f"ScanCode failed (exit {process.returncode}):\n{process.stderr[-2000:]}")
