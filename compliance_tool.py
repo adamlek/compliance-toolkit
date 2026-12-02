@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["scancode-toolkit", "requests", "pyyaml", "license-expression"]
+# dependencies = ["scancode-toolkit", "requests", "pyyaml", "license-expression", "tqdm"]
 # ///
 """Scan a project for licenses, check its installed dependencies and write compliance reports.
 
@@ -14,6 +14,7 @@ from datetime import date
 from pathlib import Path
 
 import requests
+from tqdm import tqdm
 
 from src.actions import fetch_license_text, fill_license_template, write_workflow
 from src.classification import assess
@@ -37,6 +38,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def progress(items: list, label: str) -> tqdm:
+    """Progress bar on stderr; hidden when stderr is not a terminal or there is nothing to do."""
+    return tqdm(items, desc=f"Reading {label}", unit="pkg", disable=None if items else True)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     target = args.target.resolve()
@@ -46,11 +52,12 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        scan, had_scan_errors = run_scancode(target, out_dir / "results.json", args.include_deps)
+        scan, had_scan_errors = run_scancode(target, out_dir / "results.json", args.include_deps,
+                                             show_progress=sys.stderr.isatty())
     except ScanError as error:
         sys.exit(str(error))
     matches = own_code_matches(scan, target)
-    dependencies = collect_dependencies(target, args.deps_env)
+    dependencies = collect_dependencies(target, args.deps_env, track=progress)
     verdict = assess(file_expressions(scan), (d.expression for d in dependencies if d.expression))
 
     write_yaml(out_dir / "technical_report.yaml", technical_report(matches, dependencies))

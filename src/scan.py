@@ -33,18 +33,25 @@ class Match:
         return expression_rank(self.expression)
 
 
-def run_scancode(target: Path, results: Path, include_dependencies: bool) -> tuple[dict, bool]:
-    """Scan `target`, write the JSON to `results` and return (scan data, had file errors)."""
+def run_scancode(target: Path, results: Path, include_dependencies: bool,
+                 show_progress: bool = False) -> tuple[dict, bool]:
+    """Scan `target`, write the JSON to `results` and return (scan data, had file errors).
+
+    With `show_progress`, ScanCode's own progress bar and messages go straight to stderr;
+    otherwise they are captured and only reported if the scan fails.
+    """
     ignore_args = [] if include_dependencies else [
         arg for pattern in DEPENDENCY_DIRS for arg in ("--ignore", pattern)
     ]
     results.unlink(missing_ok=True)
     process = subprocess.run(
         ["scancode", "--license", "--license-text", *ignore_args, "--json-pp", str(results), str(target)],
-        check=False, capture_output=True, text=True,
+        check=False, stdout=subprocess.DEVNULL, stderr=None if show_progress else subprocess.PIPE,
+        text=True,
     )
     if not results.is_file():
-        raise ScanError(f"ScanCode failed (exit {process.returncode}):\n{process.stderr[-2000:]}")
+        details = process.stderr[-2000:] if process.stderr else "see the ScanCode output above."
+        raise ScanError(f"ScanCode failed (exit {process.returncode}): {details}")
     return json.loads(results.read_text()), process.returncode != 0
 
 

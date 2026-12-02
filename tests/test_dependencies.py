@@ -76,3 +76,20 @@ def test_bundled_components_from_sbom(tmp_path):
     assert deps["mystery"].expression is None and deps["mystery"].rank == Rank.REVIEW
     assert deps["serde"].evidence == (str(sboms / "wheel_pkg.cdx.json"),)
     assert [d.id for d in deps.values() if d.name.replace("_", "-") == "wheel-pkg"] == ["python:wheel_pkg 1.0"]
+
+
+def test_collect_dependencies_passes_package_lists_to_track(tmp_path):
+    site = tmp_path / ".venv" / "lib" / "python3.12" / "site-packages"
+    write_dist(site, "a", "1.0", "License-Expression: MIT")
+    write_dist(site, "b", "1.0", "License-Expression: MIT")
+    write_package(tmp_path / "node_modules" / "c", "c", "1.0.0", "ISC")
+    calls = []
+
+    def track(items, label):
+        calls.append((label, len(items)))
+        return items
+
+    deps = collect_dependencies(tmp_path, track=track)
+
+    assert calls == [("Python packages", 2), ("npm packages", 1)]
+    assert sorted(d.name for d in deps) == ["a", "b", "c"]

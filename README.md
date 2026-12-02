@@ -66,7 +66,9 @@ same day overwrites the files in that folder.
 | `technical_report.yaml` | The same licenses with full detail for verification. |
 
 The console shows a summary per license type, every dependency, the recommended license and
-whether a commercial release is possible.
+whether a commercial release is possible. When run in a terminal, progress bars are shown for
+the file scan and for reading the dependencies; they are hidden when the output is redirected
+or runs in CI.
 
 ### license_report.yaml
 

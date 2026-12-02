@@ -4,11 +4,14 @@ import email
 import json
 import re
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from src.classification import Rank, expression_rank
+
+
+Track = Callable[[list, str], Iterable]
 
 
 @dataclass(frozen=True)
@@ -150,13 +153,16 @@ def bundled_dependencies(dist_info: Path, parent: Dependency) -> Iterator[Depend
                              evidence=(str(sbom),), bundled_in=parent.id)
 
 
-def python_dependencies(env_dir: Path) -> Iterator[Dependency]:
+def python_dist_infos(env_dir: Path) -> list[Path]:
     site_packages = [*env_dir.glob("lib/python*/site-packages"), *env_dir.glob("Lib/site-packages")]
-    for directory in sorted(site_packages):
-        for metadata in sorted(directory.glob("*.dist-info/METADATA")):
-            dependency = read_python_dependency(metadata.parent)
-            yield dependency
-            yield from bundled_dependencies(metadata.parent, dependency)
+    return [metadata.parent for directory in sorted(site_packages)
+            for metadata in sorted(directory.glob("*.dist-info/METADATA"))]
+
+
+def python_package_dependencies(dist_info: Path) -> list[Dependency]:
+    """An installed package and the components bundled inside it."""
+    dependency = read_python_dependency(dist_info)
+    return [dependency, *bundled_dependencies(dist_info, dependency)]
 
 
 def _npm_license(package: dict) -> str | None:
@@ -196,23 +202,34 @@ def read_npm_dependency(package_dir: Path) -> Dependency | None:
                       evidence=(str(package_json),))
 
 
-def npm_dependencies(node_modules: Path) -> Iterator[Dependency]:
+def _unique_packages(dependencies: Iterable[Dependency]) -> Iterator[Dependency]:
     seen = set()
-    for dependency in filter(None, map(read_npm_dependency, _package_dirs(node_modules))):
+    for dependency in dependencies:
         if (dependency.name, dependency.version) not in seen:
             seen.add((dependency.name, dependency.version))
             yield dependency
 
 
-def collect_dependencies(project_dir: Path, env_dir: Path | None = None) -> list[Dependency]:
+def _untracked(items: list, label: str) -> Iterable:
+    return items
+
+
+def collect_dependencies(project_dir: Path, env_dir: Path | None = None,
+                         track: Track = _untracked) -> list[Dependency]:
     """Dependencies installed in the project's Python environment and node_modules,
-    excluding the project itself."""
+    excluding the project itself.
+
+    `track(items, label)` wraps each list of packages before it is read, for example to show
+    a progress bar.
+    """
     manifest = read_manifest(project_dir)
     env_dirs = [env_dir] if env_dir else [project_dir / ".venv", project_dir / "venv"]
     node_modules = project_dir / "node_modules"
+    dist_infos = [d for env in env_dirs if env.is_dir() for d in python_dist_infos(env)]
+    package_dirs = list(_package_dirs(node_modules)) if node_modules.is_dir() else []
     found = [
-        *(dep for env in env_dirs if env.is_dir() for dep in python_dependencies(env)),
-        *(npm_dependencies(node_modules) if node_modules.is_dir() else []),
+        *(dep for d in track(dist_infos, "Python packages") for dep in python_package_dependencies(d)),
+        *_unique_packages(filter(None, map(read_npm_dependency, track(package_dirs, "npm packages")))),
     ]
     top_level = [dep for dep in found if not dep.bundled_in]
     bundled = [dep for dep in found if dep.bundled_in]
