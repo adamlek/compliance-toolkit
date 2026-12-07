@@ -10,6 +10,7 @@ Reports are written to analyses/<project>-<date>/.
 
 import argparse
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from tqdm import tqdm
 
 from src.actions import fetch_license_text, fill_license_template, write_workflow
 from src.classification import assess
-from src.dependencies import collect_dependencies
+from src.dependencies import Environment, Workspace, collect_dependencies, discover_workspace
 from src.reports import analysis_dir, console_report, license_report, technical_report, write_yaml
 from src.scan import ScanError, file_expressions, own_code_matches, run_scancode
 
@@ -34,13 +35,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--include-deps", action="store_true",
                         help="also file-scan dependency directories (.venv, node_modules, ...)")
     parser.add_argument("--deps-env", type=Path,
-                        help="Python environment with the installed dependencies (default: TARGET/.venv)")
+                        help="check only this Python environment (default: every .venv, venv, "
+                             "virtualenv and node_modules under TARGET)")
     return parser.parse_args(argv)
 
 
 def progress(items: list, label: str) -> tqdm:
     """Progress bar on stderr; hidden when stderr is not a terminal or there is nothing to do."""
     return tqdm(items, desc=f"Reading {label}", unit="pkg", disable=None if items else True)
+
+
+def find_workspace(target: Path, deps_env: Path | None) -> Workspace:
+    workspace = discover_workspace(target)
+    if deps_env is None:
+        return workspace
+    return replace(workspace, environments=(Environment("python", deps_env.resolve(), target),))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,13 +60,16 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = analysis_dir(ANALYSES_DIR, target, date.today())
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    workspace = find_workspace(target, args.deps_env)
     try:
         scan, had_scan_errors = run_scancode(target, out_dir / "results.json", args.include_deps,
+                                             environments=[env.path for env in workspace.environments],
                                              show_progress=sys.stderr.isatty())
     except ScanError as error:
         sys.exit(str(error))
     matches = own_code_matches(scan, target)
-    dependencies = collect_dependencies(target, args.deps_env, track=progress)
+    dependencies = collect_dependencies(workspace, track=progress)
+    environments = [f"{workspace.label(env.path)} ({env.kind})" for env in workspace.environments]
     verdict = assess(file_expressions(scan), (d.expression for d in dependencies if d.expression))
 
     write_yaml(out_dir / "technical_report.yaml", technical_report(matches, dependencies))
@@ -65,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if had_scan_errors:
         print(f"Warning: ScanCode reported errors for some files; see 'scan_errors' in {out_dir / 'results.json'}.")
-    print(console_report(matches, dependencies, verdict, out_dir))
+    print(console_report(matches, dependencies, environments, verdict, out_dir))
 
     if args.setup:
         print(f"Created {write_workflow(target)}. Commit it to enable automatic license checks.")

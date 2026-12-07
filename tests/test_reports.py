@@ -76,20 +76,21 @@ def test_technical_report():
         "path": f"{target}/src/vendored.py:3", "rule": "gpl-3.0_1.RULE", "score": 100.0,
         "matched_text": "This program is free software:\nGNU General Public License"}]
     assert tech["GPL-3.0-or-later"] == [{
-        "package": "python:aiostream 0.7.1", "direct": True, "expression": "GPL-3.0-or-later",
+        "package": "python:aiostream 0.7.1", "project": ".", "direct": True, "expression": "GPL-3.0-or-later",
         "source": "License-Expression", "paths": ["/env/aiostream-0.7.1.dist-info/METADATA"]}]
     assert tech["unknown_licences"][1] == {
-        "package": "python:traitlets 5.14.3", "direct": False,
+        "package": "python:traitlets 5.14.3", "project": ".", "direct": False,
         "expression": "BSD-3-Clause AND LicenseRef-scancode-unknown", "source": "License/classifiers",
         "paths": ["/env/traitlets-5.14.3.dist-info/METADATA"], "manual_inspections": None}
 
 
 def test_console_report_is_plain_text():
     verdict = Verdict("GPL-3.0-only", False, ("GPL-3.0-or-later",), ())
-    report = console_report([], DEPS, verdict, Path("/out"))
+    report = console_report([], DEPS, [".venv (python)"], verdict, Path("/out"))
     assert "Commercial release possible: no" in report
     assert "Blockers: GPL-3.0-or-later" in report
     assert "    - [direct    ] [GPL-3.0-or-later] package=python:aiostream 0.7.1 [from License-Expression]" in report
+    assert "Environments checked: .venv (python)" in report
     assert report.isascii()
 
 
@@ -105,3 +106,13 @@ def test_write_yaml_uses_block_style_for_multiline_text(tmp_path):
     path = tmp_path / "report.yaml"
     write_yaml(path, {"a": [{"matched_text": "line one\nline two"}]})
     assert path.read_text() == "a:\n- matched_text: |-\n    line one\n    line two\n"
+
+
+def test_dependencies_from_subprojects():
+    dep = Dependency("python", "requests", "2.0", "Apache-2.0", "License-Expression", project="service-b/api")
+    assert dependency_line(dep).endswith("[from License-Expression] [project=service-b/api]")
+    same_package_elsewhere = Dependency("python", "requests", "2.0", "Apache-2.0", "License-Expression")
+    assert license_report([], [dep, same_package_elsewhere])["licenses"] == [
+        {"licence": "Apache-2.0", "packages": ["python:requests 2.0"]}]
+    assert [e["project"] for e in technical_report([], [dep, same_package_elsewhere])["Apache-2.0"]] == [
+        "service-b/api", "."]

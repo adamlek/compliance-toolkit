@@ -2,6 +2,7 @@
 
 import email
 import json
+import os
 import re
 import tomllib
 from collections.abc import Callable, Iterable, Iterator
@@ -12,6 +13,11 @@ from src.classification import Rank, expression_rank
 
 
 Track = Callable[[list, str], Iterable]
+
+PYTHON_ENV_NAMES = {".venv", "venv"}
+MANIFESTS = ("pyproject.toml", "package.json")
+SKIP_DIRS = {".git", ".hg", ".svn", ".tox", ".nox", "__pycache__", ".mypy_cache",
+             ".pytest_cache", ".ruff_cache"}
 
 
 @dataclass(frozen=True)
@@ -24,6 +30,7 @@ class Dependency:
     direct: bool = False
     evidence: tuple[str, ...] = ()
     bundled_in: str | None = None
+    project: str = "."
 
     @property
     def id(self) -> str:
@@ -202,37 +209,114 @@ def read_npm_dependency(package_dir: Path) -> Dependency | None:
                       evidence=(str(package_json),))
 
 
-def _unique_packages(dependencies: Iterable[Dependency]) -> Iterator[Dependency]:
+def _unique(dependencies: Iterable[Dependency]) -> Iterator[Dependency]:
+    """Drop repeats of the same package in the same project, e.g. nested node_modules copies."""
     seen = set()
-    for dependency in dependencies:
-        if (dependency.name, dependency.version) not in seen:
-            seen.add((dependency.name, dependency.version))
-            yield dependency
+    for dep in dependencies:
+        key = (dep.project, dep.ecosystem, dep.name, dep.version, dep.bundled_in)
+        if key not in seen:
+            seen.add(key)
+            yield dep
+
+
+@dataclass(frozen=True)
+class Environment:
+    """A directory with installed packages: a Python virtualenv or a node_modules tree."""
+
+    kind: str
+    path: Path
+    project: Path
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """The environments and project directories (with a manifest) under a scan target."""
+
+    root: Path
+    environments: tuple[Environment, ...]
+    projects: tuple[Path, ...]
+
+    def label(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix() if path.is_relative_to(self.root) else str(path)
+
+
+def _is_python_env(directory: Path) -> bool:
+    return directory.name in PYTHON_ENV_NAMES or (directory / "pyvenv.cfg").is_file()
+
+
+def _has_manifest(directory: Path) -> bool:
+    return any((directory / name).is_file() for name in MANIFESTS)
+
+
+def _owning_project(directory: Path, root: Path) -> Path:
+    """The nearest directory, from `directory` up to `root`, with a project manifest."""
+    for candidate in (directory, *directory.parents):
+        if _has_manifest(candidate):
+            return candidate
+        if candidate == root:
+            break
+    return directory
+
+
+def discover_workspace(root: Path) -> Workspace:
+    """Walk `root` once, collecting environments at any depth without descending into them."""
+    environments, projects = [], []
+    for current, dirs, _ in os.walk(root):
+        here = Path(current)
+        if _has_manifest(here):
+            projects.append(here)
+        descend = []
+        for name in sorted(dirs):
+            path = here / name
+            if name in SKIP_DIRS:
+                continue
+            if name == "node_modules":
+                environments.append(Environment("npm", path, _owning_project(here, root)))
+            elif _is_python_env(path):
+                environments.append(Environment("python", path, _owning_project(here, root)))
+            else:
+                descend.append(name)
+        dirs[:] = descend
+    return Workspace(root, tuple(environments), tuple(projects))
+
+
+def _attribute(deps: Iterable[Dependency], env: Environment, workspace: Workspace,
+               manifests: dict[Path, ProjectManifest], own_names: frozenset[str]) -> Iterator[Dependency]:
+    """Assign each dependency to the environment's project and drop the workspace's own packages."""
+    project = workspace.label(env.project)
+    direct_names = manifests[env.project].direct_dependencies
+    for dep in deps:
+        if dep.bundled_in:
+            yield replace(dep, project=project)
+        elif normalize_name(dep.name) not in own_names:
+            yield replace(dep, project=project, direct=normalize_name(dep.name) in direct_names)
 
 
 def _untracked(items: list, label: str) -> Iterable:
     return items
 
 
-def collect_dependencies(project_dir: Path, env_dir: Path | None = None,
-                         track: Track = _untracked) -> list[Dependency]:
-    """Dependencies installed in the project's Python environment and node_modules,
-    excluding the project itself.
+def collect_dependencies(workspace: Workspace, track: Track = _untracked) -> list[Dependency]:
+    """Dependencies installed in every environment of the workspace.
 
     `track(items, label)` wraps each list of packages before it is read, for example to show
     a progress bar.
     """
-    manifest = read_manifest(project_dir)
-    env_dirs = [env_dir] if env_dir else [project_dir / ".venv", project_dir / "venv"]
-    node_modules = project_dir / "node_modules"
-    dist_infos = [d for env in env_dirs if env.is_dir() for d in python_dist_infos(env)]
-    package_dirs = list(_package_dirs(node_modules)) if node_modules.is_dir() else []
+    manifests = {path: read_manifest(path)
+                 for path in {env.project for env in workspace.environments} | set(workspace.projects)}
+    own_names = frozenset(name for manifest in manifests.values() for name in manifest.names)
+    python_packages = [(env, dist_info) for env in workspace.environments if env.kind == "python"
+                       for dist_info in python_dist_infos(env.path)]
+    npm_packages = [(env, package_dir) for env in workspace.environments if env.kind == "npm"
+                    for package_dir in _package_dirs(env.path)]
+
+    def read(env: Environment, deps: Iterable[Dependency]) -> Iterator[Dependency]:
+        return _attribute(deps, env, workspace, manifests, own_names)
+
     found = [
-        *(dep for d in track(dist_infos, "Python packages") for dep in python_package_dependencies(d)),
-        *_unique_packages(filter(None, map(read_npm_dependency, track(package_dirs, "npm packages")))),
+        *(dep for env, dist_info in track(python_packages, "Python packages")
+          for dep in read(env, python_package_dependencies(dist_info))),
+        *(dep for env, package_dir in track(npm_packages, "npm packages")
+          for dep in read(env, filter(None, [read_npm_dependency(package_dir)]))),
     ]
-    top_level = [dep for dep in found if not dep.bundled_in]
-    bundled = [dep for dep in found if dep.bundled_in]
-    return [*(replace(dep, direct=normalize_name(dep.name) in manifest.direct_dependencies)
-              for dep in top_level if normalize_name(dep.name) not in manifest.names),
-            *bundled]
+    return list(_unique(found))

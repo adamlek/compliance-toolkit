@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,16 +34,28 @@ class Match:
         return expression_rank(self.expression)
 
 
+def environment_ignores(target: Path, environments: Iterable[Path]) -> list[str]:
+    """Ignore patterns for environments whose name is not already covered by DEPENDENCY_DIRS.
+
+    ScanCode matches patterns containing "/" against paths that start with the target's name.
+    """
+    patterns = []
+    for env in environments:
+        if env.name not in DEPENDENCY_DIRS and env.is_relative_to(target):
+            path = f"{target.name}/{env.relative_to(target).as_posix()}"
+            patterns += [path, f"{path}/*"]
+    return patterns
+
+
 def run_scancode(target: Path, results: Path, include_dependencies: bool,
-                 show_progress: bool = False) -> tuple[dict, bool]:
+                 environments: Iterable[Path] = (), show_progress: bool = False) -> tuple[dict, bool]:
     """Scan `target`, write the JSON to `results` and return (scan data, had file errors).
 
     With `show_progress`, ScanCode's own progress bar and messages go straight to stderr;
     otherwise they are captured and only reported if the scan fails.
     """
-    ignore_args = [] if include_dependencies else [
-        arg for pattern in DEPENDENCY_DIRS for arg in ("--ignore", pattern)
-    ]
+    patterns = [] if include_dependencies else [*DEPENDENCY_DIRS, *environment_ignores(target, environments)]
+    ignore_args = [arg for pattern in patterns for arg in ("--ignore", pattern)]
     results.unlink(missing_ok=True)
     process = subprocess.run(
         ["scancode", "--license", "--license-text", *ignore_args, "--json-pp", str(results), str(target)],

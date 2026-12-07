@@ -23,8 +23,25 @@ The tool:
   ```
 
 - The target project's dependencies must be installed (for example `uv sync` or `npm ci`), so
-  that `.venv` and/or `node_modules` exist. Without them, dependency licenses are not checked and
-  the tool prints a warning.
+  that a virtualenv and/or `node_modules` exist. Without them, dependency licenses are not checked
+  and the tool prints a warning.
+
+## Dependency environments
+
+The tool searches the whole target directory for installed dependencies, at any depth:
+
+- Python virtualenvs: directories named `.venv` or `venv`, and any directory containing a
+  `pyvenv.cfg` file.
+- npm: every `node_modules` directory.
+
+It does not descend into environments themselves, version control directories or tool caches
+(`.git`, `.tox`, `.nox`, `__pycache__`, ...). Each environment belongs to the nearest directory
+above it with a `pyproject.toml` or `package.json`; that manifest decides which packages are
+direct dependencies. Packages that are themselves projects in the target directory (for example
+a shared library installed into a service's virtualenv) are treated as own code and not reported.
+
+Environments are excluded from the ScanCode file scan; their licenses are read from package
+metadata instead. The console lists every environment that was checked.
 
 ## Running the tool
 
@@ -46,8 +63,8 @@ uv run /path/to/compliance-toolkit/compliance_tool.py .
 | Option | Description |
 | --- | --- |
 | `target` | Project directory to scan (default: current directory). |
-| `--deps-env PATH` | Python environment with the installed dependencies (default: `TARGET/.venv` and `TARGET/venv`, if present). |
-| `--include-deps` | Also file-scan dependency directories (`.venv`, `node_modules`, ...). Slow; normally not needed. |
+| `--deps-env PATH` | Check only this Python environment instead of every environment under the target. |
+| `--include-deps` | Also file-scan the dependency environments. Slow; normally not needed. |
 | `--apply` | Write `TARGET/LICENSE` from the SPDX template of the recommended license. |
 | `--setup` | Write `TARGET/.github/workflows/compliance.yml` to run the check in GitHub Actions. |
 
@@ -94,6 +111,8 @@ unknown_licences:
   package are written as `cargo:serde 1.0.0 (bundled in python:tokenizers 0.23.1)`.
 - License notices in the project's own files are listed as `file:<path>`.
 - A package whose license expression contains several licenses is listed under each of them.
+- A package used by several projects in the target is listed once; the technical report shows
+  each project.
 - `unknown_licences` collects every package or file with a license that could not be identified
   (unknown, vague, unparseable or missing). Record the result of the manual check in
   `manual_inspections`.
@@ -116,11 +135,12 @@ GPL-3.0-or-later:
     # This program is free software: you can redistribute it and/or modify
     # it under the terms of the GNU General Public License ...
 - package: python:aiostream 0.7.1
+  project: services/api
   direct: true
   expression: GPL-3.0-or-later
   source: License-Expression
   paths:
-  - /home/user/project/.venv/lib/python3.12/site-packages/aiostream-0.7.1.dist-info/METADATA
+  - /home/user/project/services/api/.venv/lib/python3.12/site-packages/aiostream-0.7.1.dist-info/METADATA
 unknown_licences: []
 ```
 
@@ -129,7 +149,8 @@ unknown_licences: []
 | `path` / `paths` | File the license was found in or read from. |
 | `matched_text` | The text ScanCode matched in the project's own file. |
 | `rule`, `score` | ScanCode rule that matched and its match score. |
-| `direct` | `true` if the project declares the package itself, `false` if it is pulled in by another package. |
+| `project` | Directory of the project whose environment contains the package, relative to the target (`.` for the target itself). |
+| `direct` | `true` if that project declares the package itself, `false` if it is pulled in by another package. |
 | `source` | Where the dependency license was read: `License-Expression`, `License/classifiers`, `bundled license file`, `package.json`, `SBOM` or `none found`. |
 | `bundled_in` | For bundled components: the package that contains them. |
 

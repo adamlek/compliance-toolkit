@@ -1,7 +1,7 @@
 import json
 
 from src.classification import Rank
-from src.dependencies import collect_dependencies, read_manifest
+from src.dependencies import collect_dependencies, discover_workspace, read_manifest
 
 
 def write_dist(site_packages, name, version, *headers):
@@ -41,7 +41,7 @@ def test_collect_dependencies(tmp_path):
     write_package(node / "outer" / "node_modules" / "inner", "inner", "2.0.0", "Apache-2.0")
     write_package(node / "outer" / "node_modules" / "inner" / "test" / "fixture", "fixture", "0", "GPL-3.0")
 
-    deps = {d.name: d for d in collect_dependencies(tmp_path)}
+    deps = {d.name: d for d in collect_dependencies(discover_workspace(tmp_path))}
 
     assert deps["direct_pkg"].expression == "GPL-3.0-or-later"
     assert deps["direct_pkg"].direct and deps["direct_pkg"].rank == Rank.STRONG_COPYLEFT
@@ -68,7 +68,7 @@ def test_bundled_components_from_sbom(tmp_path):
         {"name": "wheel-pkg", "version": "1.0", "purl": "pkg:pypi/wheel-pkg@1.0"},
     ]}))
 
-    deps = {d.name: d for d in collect_dependencies(tmp_path)}
+    deps = {d.name: d for d in collect_dependencies(discover_workspace(tmp_path))}
 
     assert deps["serde"].id == "cargo:serde 1.0.0 (bundled in python:wheel_pkg 1.0)"
     assert deps["serde"].expression == "MIT OR Apache-2.0" and deps["serde"].source == "SBOM"
@@ -89,7 +89,54 @@ def test_collect_dependencies_passes_package_lists_to_track(tmp_path):
         calls.append((label, len(items)))
         return items
 
-    deps = collect_dependencies(tmp_path, track=track)
+    deps = collect_dependencies(discover_workspace(tmp_path), track=track)
 
     assert calls == [("Python packages", 2), ("npm packages", 1)]
     assert sorted(d.name for d in deps) == ["a", "b", "c"]
+
+
+def test_discover_workspace_finds_environments_at_any_depth(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "root"\n')
+    (tmp_path / "services" / "api" / "src").mkdir(parents=True)
+    (tmp_path / "services" / "api" / "pyproject.toml").write_text('[project]\nname = "api"\n')
+    for env in [".venv", "services/api/.venv", "tools/venv", "services/worker/env"]:
+        (tmp_path / env / "lib").mkdir(parents=True)
+    (tmp_path / "services" / "worker" / "env" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (tmp_path / "web" / "node_modules" / "x").mkdir(parents=True)
+    (tmp_path / ".venv" / "lib" / "nested" / ".venv").mkdir(parents=True)
+    (tmp_path / ".tox" / "py312").mkdir(parents=True)
+    (tmp_path / ".tox" / "py312" / "pyvenv.cfg").write_text("")
+
+    workspace = discover_workspace(tmp_path)
+
+    assert {(workspace.label(e.path), e.kind, workspace.label(e.project)) for e in workspace.environments} == {
+        (".venv", "python", "."),
+        ("services/api/.venv", "python", "services/api"),
+        ("services/worker/env", "python", "."),
+        ("tools/venv", "python", "."),
+        ("web/node_modules", "npm", "."),
+    }
+    assert set(workspace.projects) == {tmp_path, tmp_path / "services" / "api"}
+
+
+def test_collect_dependencies_from_nested_environments(tmp_path):
+    (tmp_path / "service-a").mkdir()
+    (tmp_path / "service-a" / "pyproject.toml").write_text(
+        '[project]\nname = "service-a"\ndependencies = ["aiostream", "libcommon"]\n')
+    (tmp_path / "libs" / "common").mkdir(parents=True)
+    (tmp_path / "libs" / "common" / "pyproject.toml").write_text('[project]\nname = "libcommon"\n')
+    site_a = tmp_path / "service-a" / ".venv" / "lib" / "python3.12" / "site-packages"
+    write_dist(site_a, "aiostream", "0.7.1", "License-Expression: GPL-3.0-or-later")
+    write_dist(site_a, "libcommon", "0.1", "License-Expression: MIT")
+    write_dist(site_a, "requests", "2.0", "License-Expression: Apache-2.0")
+    site_b = tmp_path / "service-b" / "api" / ".venv" / "lib" / "python3.12" / "site-packages"
+    write_dist(site_b, "requests", "2.0", "License-Expression: Apache-2.0")
+    write_package(tmp_path / "web" / "node_modules" / "left-pad", "left-pad", "1.0.0", "WTFPL")
+
+    deps = {(d.project, d.name): d for d in collect_dependencies(discover_workspace(tmp_path))}
+
+    assert set(deps) == {("service-a", "aiostream"), ("service-a", "requests"),
+                         ("service-b/api", "requests"), ("web", "left-pad")}
+    assert deps["service-a", "aiostream"].direct
+    assert not deps["service-a", "requests"].direct
+    assert not deps["service-b/api", "requests"].direct

@@ -18,7 +18,8 @@ def analysis_dir(analyses_root: Path, target: Path, day: date) -> Path:
 
 def dependency_line(dep: Dependency) -> str:
     marker = "direct    " if dep.direct else "transitive"
-    return f"- [{marker}] [{dep.expression or 'no license found'}] package={dep.id} [from {dep.source}]"
+    line = f"- [{marker}] [{dep.expression or 'no license found'}] package={dep.id} [from {dep.source}]"
+    return line if dep.project == "." else f"{line} [project={dep.project}]"
 
 
 def _by_rank(items: Iterable) -> list[tuple]:
@@ -32,8 +33,8 @@ def _sorted_dependencies(deps: Iterable[Dependency]) -> list[Dependency]:
     return sorted(deps, key=lambda d: (not d.direct, d.name.lower()))
 
 
-def console_report(matches: list[Match], deps: list[Dependency], verdict: Verdict,
-                   out_dir: Path, max_paths: int = 5) -> str:
+def console_report(matches: list[Match], deps: list[Dependency], environments: list[str],
+                   verdict: Verdict, out_dir: Path, max_paths: int = 5) -> str:
     lines = ["", "## Own code (ScanCode file scan)"]
     if not matches:
         lines.append("  No license notices detected.")
@@ -44,8 +45,9 @@ def console_report(matches: list[Match], deps: list[Dependency], verdict: Verdic
             lines.append(f"    ... and {len(group) - max_paths} more (see technical_report.yaml)")
 
     lines += ["", "## Dependencies (installed package metadata)"]
-    if deps:
-        lines.append(f"  {len(deps)} packages, {sum(d.direct for d in deps)} declared directly by the project")
+    if environments:
+        lines.append(f"  Environments checked: {', '.join(environments)}")
+        lines.append(f"  {len(deps)} packages, {sum(d.direct for d in deps)} declared directly by a project")
     else:
         lines += ["  No installed dependencies found. Install them first (e.g. `uv sync`, `npm ci`)",
                   "  or pass --deps-env PATH; otherwise dependency licenses are NOT checked."]
@@ -94,8 +96,18 @@ def license_report(matches: list[Match], deps: list[Dependency]) -> dict:
         *((d.expression, d.id, {"package": d.id, "expression": d.expression}) for d in deps),
     ])
     return {"all_licenses": list(index),
-            "licenses": [{"licence": term, "packages": entries} for term, entries in index.items()],
-            "unknown_licences": unknown}
+            "licenses": [{"licence": term, "packages": _without_repeats(entries)}
+                         for term, entries in index.items()],
+            "unknown_licences": _without_repeats(unknown)}
+
+
+def _without_repeats(entries: list) -> list:
+    """The same package used by several projects is listed once."""
+    unique = []
+    for entry in entries:
+        if entry not in unique:
+            unique.append(entry)
+    return unique
 
 
 def _technical_match(m: Match) -> dict:
@@ -105,8 +117,8 @@ def _technical_match(m: Match) -> dict:
 
 
 def _technical_dependency(d: Dependency) -> dict:
-    entry = {"package": d.id, "direct": d.direct, "expression": d.expression,
-             "source": d.source, "paths": list(d.evidence)}
+    entry = {"package": d.id, "project": d.project, "direct": d.direct,
+             "expression": d.expression, "source": d.source, "paths": list(d.evidence)}
     return {**entry, "bundled_in": d.bundled_in} if d.bundled_in else entry
 
 
