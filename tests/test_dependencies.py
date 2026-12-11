@@ -13,7 +13,7 @@ def write_dist(site_packages, name, version, *headers):
 
 def write_package(directory, name, version, license_):
     directory.mkdir(parents=True)
-    (directory / "package.json").write_text(json.dumps({"name": name, "version": version, "license": license_}))
+    (directory / "package.json").write_text(json.dumps({"name": name, "version": version, "license": license_}, indent=2))
 
 
 def test_read_manifest(tmp_path):
@@ -140,3 +140,63 @@ def test_collect_dependencies_from_nested_environments(tmp_path):
     assert deps["service-a", "aiostream"].direct
     assert not deps["service-a", "requests"].direct
     assert not deps["service-b/api", "requests"].direct
+
+
+def test_dependencies_record_the_line_the_license_is_declared_on(tmp_path):
+    site = tmp_path / ".venv" / "lib" / "python3.12" / "site-packages"
+    write_dist(site, "gpl_pkg", "1.0", "License-Expression: GPL-3.0-or-later")
+    write_package(tmp_path / "node_modules" / "left-pad", "left-pad", "1.0.0", "WTFPL")
+    deps = {d.name: d for d in collect_dependencies(discover_workspace(tmp_path))}
+    metadata = site / "gpl_pkg-1.0.dist-info" / "METADATA"
+    assert deps["gpl_pkg"].locations == (("GPL-3.0-or-later", f"{metadata}:4"),)
+    package_json = tmp_path / "node_modules" / "left-pad" / "package.json"
+    assert deps["left-pad"].locations == (("WTFPL", f"{package_json}:4"),)
+
+
+def test_dependencies_record_which_packages_require_them(tmp_path):
+    site = tmp_path / ".venv" / "lib" / "python3.12" / "site-packages"
+    write_dist(site, "pymupdf", "1.25.3", "License-Expression: AGPL-3.0-only")
+    write_dist(site, "pymupdf4llm", "0.0.17", "License-Expression: MIT", "Requires-Dist: pymupdf>=1.24")
+    write_dist(site, "docs", "1.0", "License-Expression: MIT", 'Requires-Dist: PyMuPDF; extra == "pdf"')
+    deps = {d.name: d for d in collect_dependencies(discover_workspace(tmp_path))}
+    assert deps["pymupdf"].required_by == ("python:docs 1.0 [extra: pdf]", "python:pymupdf4llm 0.0.17")
+    assert deps["docs"].required_by == ()
+
+
+def test_bundled_libraries_from_license_file_sections(tmp_path):
+    site = tmp_path / ".venv" / "lib" / "python3.12" / "site-packages"
+    write_dist(site, "scipy", "1.18.1", "License-Expression: BSD-3-Clause")
+    dist = site / "scipy-1.18.1.dist-info"
+    (dist / "LICENSE.txt").write_text(
+        "BSD text\n\nName: GCC runtime library\nFiles: scipy.libs/libgfortran*.so\n"
+        "License: GPL-3.0-or-later WITH GCC-exception-3.1\n\n"
+        "Name: tempita\nFiles: tools/npy_tempita/*\nLicense: MIT\n")
+    (dist / "RECORD").write_text("scipy.libs/libgfortran-83c28eba.so.5.0.0,,\nscipy/__init__.py,,\n")
+    deps = {d.name: d for d in collect_dependencies(discover_workspace(tmp_path))}
+    gcc, tempita = deps["GCC runtime library"], deps["tempita"]
+    assert gcc.id == "bundled:GCC runtime library (bundled in python:scipy 1.18.1)"
+    assert gcc.expression == "GPL-3.0-or-later WITH GCC-exception-3.1"
+    assert gcc.installed and gcc.locations == ((gcc.expression, f"{dist / 'LICENSE.txt'}:5"),)
+    assert not tempita.installed
+    assert tempita.absent_because == "no installed file matches tools/npy_tempita/*"
+
+
+def test_sbom_components_not_in_the_build(tmp_path):
+    site = tmp_path / ".venv" / "lib" / "python3.12" / "site-packages"
+    write_dist(site, "pillow", "13.0.0", "License-Expression: MIT-CMU")
+    dist = site / "pillow-13.0.0.dist-info"
+    (dist / "RECORD").write_text("pillow.libs/libjpeg-6dc8d115.so.62.4.0,,\n")
+    (dist / "sboms").mkdir()
+    (dist / "sboms" / "pillow.cdx.json").write_text(json.dumps({"components": [
+        {"name": "PIL._imaging", "purl": "pkg:pypi/pillow@13.0.0#c-ext/PIL._imaging",
+         "licenses": [{"license": {"id": "MIT-CMU"}}]},
+        {"name": "libjpeg", "version": "3.2.0", "licenses": [{"license": {"id": "IJG"}}]},
+        {"name": "libimagequant", "version": "4.4.1", "scope": "optional",
+         "licenses": [{"license": {"id": "GPL-3.0-or-later"}}]},
+        {"name": "pybind11", "scope": "excluded", "licenses": [{"license": {"id": "BSD-3-Clause"}}]},
+    ]}))
+    deps = {d.name: d for d in collect_dependencies(discover_workspace(tmp_path))}
+    assert "PIL._imaging" not in deps
+    assert deps["libjpeg"].installed
+    assert deps["libimagequant"].absent_because == "optional in the SBOM and no installed file is named like it"
+    assert deps["pybind11"].absent_because == "build-time only (SBOM scope: excluded)"

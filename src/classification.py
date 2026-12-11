@@ -77,10 +77,20 @@ def _spdx_to_scancode_key() -> dict[str, str]:
     return mapping
 
 
+def _scancode_key(license_id: str) -> str:
+    return _spdx_to_scancode_key().get(license_id.lower(), license_id.lower())
+
+
+def spdx_id(license_id: str) -> str:
+    """The current SPDX id for a license id in any case or a deprecated form ("gpl-2.0")."""
+    lic = _license_db().get(_scancode_key(license_id))
+    return lic.spdx_license_key if lic is not None and lic.spdx_license_key else license_id
+
+
 @cache
 def license_rank(license_id: str) -> Rank:
     """Rank of one license id: an SPDX id, a LicenseRef-scancode-* id or a ScanCode key."""
-    key = _spdx_to_scancode_key().get(license_id.lower(), license_id.lower())
+    key = _scancode_key(license_id)
     lic = _license_db().get(key)
     if lic is None or key.startswith(GENERIC_PREFIXES):
         return Rank.REVIEW
